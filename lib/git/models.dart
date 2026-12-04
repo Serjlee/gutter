@@ -395,3 +395,52 @@ class BranchCleanup {
 
   bool get isEmpty => merged.isEmpty && gone.isEmpty;
 }
+
+/// A working tree of the repository, as `git worktree list` shows it.
+class Worktree {
+  const Worktree({
+    required this.path,
+    this.head,
+    this.branch,
+    this.bare = false,
+    this.main = false,
+    this.locked,
+    this.prunable,
+  });
+
+  final String path;
+
+  /// The commit checked out, if any (none in a bare repository).
+  final String? head;
+
+  /// The branch checked out (its short name), or null when detached.
+  final String? branch;
+
+  final bool bare;
+
+  /// The repository's own working tree, not one added to it.
+  final bool main;
+
+  /// Locked (not to be pruned): why, possibly empty; null if not.
+  final String? locked;
+
+  /// Its folder is gone, so `git worktree prune` would drop it: why; null
+  /// if not.
+  final String? prunable;
+
+  String get name => path
+      .split(RegExp(r'[/\\]'))
+      .lastWhere((s) => s.isNotEmpty, orElse: () => path);
+
+  @override
+  bool operator ==(Object other) =>
+      other is Worktree &&
+      other.path == path &&
+      other.head == head &&
+      other.branch == branch &&
+      other.locked == locked &&
+      other.prunable == prunable;
+
+  @override
+  int get hashCode => Object.hash(path, head, branch, locked, prunable);
+}

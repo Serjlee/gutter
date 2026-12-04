@@ -273,6 +273,18 @@ class RepoTabController extends ChangeNotifier {
   Map<String, List<GitRef>> refsBySha = const {};
   WorkingTreeStatus status = WorkingTreeStatus.empty;
   List<StashEntry> stashes = const [];
+
+  /// The repository's working trees, its own first (see [Worktree]).
+  List<Worktree> worktrees = const [];
+
+  /// This tab's own working tree among [worktrees].
+  Worktree? get worktree =>
+      worktrees.where((w) => p.equals(w.path, repo.path)).firstOrNull;
+
+  /// The worktree other than this one where [branch] is checked out, if any.
+  Worktree? worktreeOf(String branch) => worktrees
+      .where((w) => w.branch == branch && !p.equals(w.path, repo.path))
+      .firstOrNull;
   List<RemoteInfo> remotes = const [];
   RepoOperation operation = RepoOperation.none;
   String? rebaseProgress;
@@ -600,6 +612,7 @@ class RepoTabController extends ChangeNotifier {
       repo.stashes(),
       repo.operation(),
       repo.headSha(),
+      repo.worktrees().catchError((_) => const <Worktree>[]),
     ]);
     if (_disposed) return;
     final newRefs = results[0] as List<GitRef>;
@@ -610,6 +623,9 @@ class RepoTabController extends ChangeNotifier {
     stashes = newStashes;
     operation = results[3] as RepoOperation;
     headSha = results[4] as String?;
+    final newWorktrees = results[5] as List<Worktree>;
+    final worktreesChanged = !listEquals(newWorktrees, worktrees);
+    worktrees = newWorktrees;
     rebaseProgress = operation == RepoOperation.rebase
         ? await repo.rebaseProgress()
         : null;
@@ -634,6 +650,7 @@ class RepoTabController extends ChangeNotifier {
         refsChanged ||
         dirtyChanged ||
         stashesChanged ||
+        worktreesChanged ||
         fingerprint != _refreshState;
     _refreshState = fingerprint;
 
@@ -900,7 +917,22 @@ class RepoTabController extends ChangeNotifier {
       }
 
       _watchers.add(Directory(gitDir).watch().listen(onEvent, onError: (_) {}));
-      final refsDir = Directory(p.join(gitDir, 'refs'));
+      // In a worktree added to the repository, its git folder holds HEAD
+      // and the index, the shared one the branches (refs, packed-refs).
+      final common = await repo.commonDir();
+      void onCommonEvent(FileSystemEvent e) {
+        final rel = p.relative(e.path, from: common);
+        if (rel == 'refs' || rel.startsWith('refs') || rel == 'packed-refs') {
+          onEvent(e);
+        }
+      }
+
+      if (common != gitDir) {
+        _watchers.add(
+          Directory(common).watch().listen(onCommonEvent, onError: (_) {}),
+        );
+      }
+      final refsDir = Directory(p.join(common, 'refs'));
       if (refsDir.existsSync()) {
         _watchers.add(
           refsDir.watch(recursive: true).listen(onEvent, onError: (_) {}),

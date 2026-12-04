@@ -14,6 +14,7 @@ import 'parsers/diff_parser.dart';
 import 'parsers/log_parser.dart';
 import 'parsers/refs_parser.dart';
 import 'parsers/status_parser.dart';
+import 'parsers/worktree_parser.dart';
 import 'rebase_plan.dart';
 
 enum ResetMode { soft, mixed, hard }
@@ -121,6 +122,17 @@ class Repository {
       (await _out(['rev-parse', '--absolute-git-dir'])).trim(),
     );
   }
+
+  /// The git folder all worktrees share (refs, objects, config): the
+  /// same as [gitDir] but in a worktree added to the repository.
+  Future<String> commonDir() async {
+    final out = (await _out(['rev-parse', '--git-common-dir'])).trim();
+    return p.normalize(p.isAbsolute(out) ? out : p.join(path, out));
+  }
+
+  /// The repository's working trees, its own first.
+  Future<List<Worktree>> worktrees() async =>
+      parseWorktrees(await _out(['worktree', 'list', '--porcelain']));
 
   /// Writes git's commit-graph cache if the repository has none. It makes
   /// history walks (and so graph loading) several times faster on large
@@ -692,13 +704,7 @@ class Repository {
       ])).split('\n'))
         if (l.trim().isNotEmpty) l.trim(),
     };
-    final worktrees = {
-      for (final m in RegExp(
-        r'^branch refs/heads/(.+)$',
-        multiLine: true,
-      ).allMatches(await _out(['worktree', 'list', '--porcelain'])))
-        m.group(1)!,
-    };
+    final worktrees = {for (final w in await this.worktrees()) ?w.branch};
     final keep = {'main', 'master', base.split('/').last};
     final mergedOut = <CleanupBranch>[];
     final goneOut = <CleanupBranch>[];
