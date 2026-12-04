@@ -1,8 +1,11 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 
 import '../../app/theme.dart';
 import '../../git/models.dart';
+import '../../git/git_runner.dart' show GitException;
 import '../../git/rebase_plan.dart';
 import '../../git/repository.dart';
 import '../dialogs/cleanup_branches_dialog.dart';
@@ -940,6 +943,12 @@ class RepoActions {
               () => checkoutRef(ref),
               icon: Icons.login,
             ),
+          if (!ref.isHead && tab.worktreeOf(ref.name) == null)
+            menuItem(
+              'Check out in a new worktree…',
+              () => checkOutInNewWorktree(ref),
+              icon: Icons.create_new_folder_outlined,
+            ),
           if (!ref.isHead) ...[
             menuItem(
               'Merge ${ref.name} into $branch…',
@@ -1004,6 +1013,13 @@ class RepoActions {
             () => checkoutRef(ref),
             icon: Icons.login,
           ),
+          if (tab.currentBranch != ref.remoteBranchName &&
+              tab.worktreeOf(ref.remoteBranchName) == null)
+            menuItem(
+              'Check out in a new worktree…',
+              () => checkOutInNewWorktree(ref),
+              icon: Icons.create_new_folder_outlined,
+            ),
           menuItem(
             'Merge ${ref.name} into $branch…',
             () => merge(ref.name, ref.name),
@@ -1102,7 +1118,207 @@ class RepoActions {
         () => copyToClipboard(tab.app, w.path),
         icon: Icons.copy,
       ),
+      if (!w.main) ...[
+        const PopupMenuDivider(),
+        if (missing)
+          menuItem(
+            'Prune',
+            pruneWorktrees,
+            icon: Icons.cleaning_services_outlined,
+          )
+        else ...[
+          if (w.locked == null)
+            menuItem('Lock…', () => lockWorktree(w), icon: Icons.lock_outline)
+          else
+            menuItem(
+              'Unlock',
+              () =>
+                  tab.run('Unlock worktree', () => repo.unlockWorktree(w.path)),
+              icon: Icons.lock_open,
+            ),
+          if (!here)
+            menuItem(
+              'Remove…',
+              () => removeWorktree(w),
+              icon: Icons.delete_outline,
+              danger: true,
+            ),
+        ],
+      ],
     ];
+  }
+
+  /// A folder for a new worktree of [branch]: beside the repository's,
+  /// named after both ("gutter-feature-x"), and not taken.
+  String _worktreeFolderFor(String branch) {
+    final main = repo.mainWorktreePath ?? repo.path;
+    final base = '$main-${branch.replaceAll(RegExp(r'[/\\\s]+'), '-')}';
+    var folder = base;
+    for (
+      var i = 2;
+      FileSystemEntity.typeSync(folder) != FileSystemEntityType.notFound;
+      i++
+    ) {
+      folder = '$base-$i';
+    }
+    return folder;
+  }
+
+  String? _validateFolder(String folder) {
+    if (folder.trim().isEmpty) return null;
+    final dir = Directory(folder.trim());
+    if (dir.existsSync() && dir.listSync().isNotEmpty) {
+      return "That folder exists, and isn't empty";
+    }
+    return null;
+  }
+
+  /// Checks [ref] (a local branch, or a remote one: its local branch,
+  /// created if need be) out in a worktree of its own, then opens it.
+  Future<void> checkOutInNewWorktree(GitRef ref) async {
+    final remote = ref.type == RefType.remoteBranch;
+    final branch = remote ? ref.remoteBranchName : ref.name;
+    final values = await promptFields(
+      context,
+      title: 'Check out $branch in a new worktree',
+      fields: [FieldSpec('Folder', initial: _worktreeFolderFor(branch))],
+      confirmLabel: 'Create worktree',
+      validate: (v) => _validateFolder(v.first),
+    );
+    final folder = values?.first.trim() ?? '';
+    if (folder.isEmpty) return;
+    final hasLocal = tab.refs.any(
+      (r) => r.type == RefType.localBranch && r.name == branch,
+    );
+    await _addWorktree(
+      folder,
+      branch,
+      newBranchFrom: remote && !hasLocal ? ref.name : null,
+    );
+  }
+
+  /// A new worktree: of an existing branch, or a new one from HEAD.
+  Future<void> newWorktree() async {
+    final values = await promptFields(
+      context,
+      title: 'New worktree',
+      fields: const [
+        FieldSpec('Branch', hint: 'An existing branch, or a new one from HEAD'),
+        FieldSpec(
+          'Folder',
+          hint: 'Beside this one, named after the branch',
+          optional: true,
+        ),
+      ],
+      confirmLabel: 'Create worktree',
+      validate: (v) => _validateFolder(v[1]),
+    );
+    if (values == null) return;
+    final branch = values[0].trim();
+    if (branch.isEmpty) return;
+    if (tab.worktreeOf(branch) case final w?) return _offerWorktree(branch, w);
+    final folder = values[1].trim().isEmpty
+        ? _worktreeFolderFor(branch)
+        : values[1].trim();
+    final exists = tab.refs.any(
+      (r) => r.type == RefType.localBranch && r.name == branch,
+    );
+    await _addWorktree(folder, branch, newBranchFrom: exists ? null : 'HEAD');
+  }
+
+  Future<void> _addWorktree(
+    String folder,
+    String branch, {
+    String? newBranchFrom,
+  }) async {
+    final ok = await tab.run(
+      'New worktree',
+      () => repo.addWorktree(folder, branch, newBranchFrom: newBranchFrom),
+    );
+    if (ok) await tab.app.openRepo(folder);
+  }
+
+  /// Removes the worktree [w] and its folder, after asking; its changes,
+  /// if any, only after asking again.
+  Future<void> removeWorktree(Worktree w) async {
+    final locked = w.locked;
+    final ok = await confirm(
+      context,
+      title: 'Remove the worktree ${w.name}?',
+      message: [
+        'Its folder goes: ${w.path}.',
+        if (w.branch != null) 'The branch ${w.branch} stays.',
+        if (locked != null)
+          '\nIt is locked${locked.isEmpty ? '' : ' ($locked)'}: removing '
+              'unlocks it.',
+      ].join(' '),
+      confirmLabel: 'Remove',
+      danger: true,
+    );
+    if (!ok) return;
+    // Its tab, if open, goes first.
+    tab.app.closeTabs([
+      for (final t in tab.app.tabs)
+        if (p.equals(t.repo.path, w.path)) t,
+    ]);
+    Future<void> remove({bool force = false}) async {
+      if (locked != null) await repo.unlockWorktree(w.path);
+      try {
+        await repo.removeWorktree(w.path, force: force);
+      } catch (_) {
+        if (locked != null) {
+          await repo.lockWorktree(w.path, reason: locked);
+        }
+        rethrow;
+      }
+    }
+
+    var changes = false;
+    final removed = await tab.run(
+      'Remove worktree',
+      remove,
+      onError: (e) => changes =
+          e is GitException && e.stderr.contains('modified or untracked'),
+    );
+    if (removed || !changes || !context.mounted) return;
+    final force = await confirm(
+      context,
+      title: '${w.name} has changes',
+      message:
+          'It has uncommitted changes, or untracked files: removing it '
+          'loses them.',
+      confirmLabel: 'Remove anyway',
+      danger: true,
+    );
+    if (force) {
+      await tab.run('Remove worktree', () => remove(force: true));
+    }
+  }
+
+  Future<void> lockWorktree(Worktree w) async {
+    final reason = await promptText(
+      context,
+      title: 'Lock ${w.name}',
+      label: 'Why',
+      hint: 'On a removable disk, say: kept when its folder is away',
+      optional: true,
+      confirmLabel: 'Lock',
+    );
+    if (reason == null) return;
+    await tab.run(
+      'Lock worktree',
+      () => repo.lockWorktree(w.path, reason: reason.trim()),
+    );
+  }
+
+  /// Forgets the worktrees whose folders are gone.
+  Future<void> pruneWorktrees() async {
+    final gone = tab.worktrees.where((w) => w.prunable != null).length;
+    await tab.run(
+      'Prune worktrees',
+      repo.pruneWorktrees,
+      success: gone == 1 ? 'Pruned 1 worktree' : 'Pruned $gone worktrees',
+    );
   }
 
   List<PopupMenuEntry<VoidCallback>> stashMenu(StashEntry s) => [

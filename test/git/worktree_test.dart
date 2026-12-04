@@ -78,4 +78,23 @@ prunable gitdir file points to non-existent location
     expect(other.mainWorktreePath, t.path);
     expect(t.repo.mainWorktreePath, isNull);
   });
+
+  test('worktrees: added with a new branch, locked, removed', () async {
+    final t = await TempRepo.create();
+    final added = await Directory.systemTemp.createTemp('gutter_wt_');
+    addTearDown(() {
+      t.dispose();
+      added.deleteSync(recursive: true);
+    });
+    t.commit('one', {'a.txt': '1\n'});
+    final folder = p.join(added.resolveSymbolicLinksSync(), 'x');
+    await t.repo.addWorktree(folder, 'x', newBranchFrom: 'HEAD');
+    await t.repo.lockWorktree(folder, reason: 'away');
+    final w = (await t.repo.worktrees()).last;
+    expect((w.path, w.branch, w.locked), (folder, 'x', 'away'));
+    await t.repo.unlockWorktree(folder);
+    await t.repo.removeWorktree(folder);
+    expect(await t.repo.worktrees(), hasLength(1));
+    expect(Directory(folder).existsSync(), isFalse);
+  });
 }

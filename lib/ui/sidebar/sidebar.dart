@@ -182,6 +182,21 @@ class _SidebarState extends State<Sidebar> {
           count: worktrees.length,
           expanded: !_collapsed.contains('worktrees'),
           onToggle: () => _toggle('worktrees'),
+          actions: [
+            if (tab.worktrees.any((w) => w.prunable != null))
+              SmallIconButton(
+                key: const ValueKey('prune-worktrees'),
+                icon: Icons.cleaning_services_outlined,
+                tooltip: 'Prune the worktrees whose folders are gone',
+                onPressed: tab.locked ? null : actions.pruneWorktrees,
+              ),
+            SmallIconButton(
+              key: const ValueKey('new-worktree'),
+              icon: Icons.add,
+              tooltip: 'New worktree',
+              onPressed: tab.locked ? null : actions.newWorktree,
+            ),
+          ],
         ),
         if (!_collapsed.contains('worktrees'))
           for (final w in worktrees) _worktreeTile(w, actions),

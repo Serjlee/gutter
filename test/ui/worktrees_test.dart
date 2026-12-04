@@ -209,4 +209,83 @@ void main() {
       expect(await nameOf(sibling), '$repoName · login');
     });
   });
+
+  testWidgets('worktrees: made from a branch, removed (changes only when '
+      'confirmed again), and pruned', (tester) async {
+    final sibling = '${t.path}-feature';
+    addTearDown(() {
+      if (Directory(sibling).existsSync()) {
+        Directory(sibling).deleteSync(recursive: true);
+      }
+    });
+    t.git(['branch', 'feature']);
+    t.git(['worktree', 'add', '-q', '-b', 'old', gone]);
+    Directory(gone).deleteSync(recursive: true);
+    final tab = await pumpSidebar(tester);
+
+    /// Lets git answer, then shows what it said.
+    Future<void> settle() async {
+      for (var i = 0; i < 15; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 30)),
+        );
+        await tester.pump(const Duration(milliseconds: 30));
+      }
+    }
+
+    Future<void> menu(Finder f, String item) async {
+      await tester.tap(f, buttons: kSecondaryButton);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(item));
+      await tester.pumpAndSettle();
+    }
+
+    // From a branch's menu: a folder beside this one, named after it.
+    await menu(
+      find.byKey(const ValueKey('refs/heads/feature')),
+      'Check out in a new worktree…',
+    );
+    expect(find.text('Check out feature in a new worktree'), findsOneWidget);
+    expect(find.text(sibling), findsOneWidget);
+    await tester.tap(find.text('Create worktree'));
+    await settle();
+    expect(Directory(sibling).existsSync(), isTrue);
+    expect(tab.worktreeOf('feature')?.path, sibling);
+    expect([for (final o in tab.app.tabs) o.repo.path], [sibling]);
+
+    // Removed: its tab goes too; with changes, only when asked again.
+    File(p.join(sibling, 'new.txt')).writeAsStringSync('x\n');
+    await menu(row(sibling), 'Remove…');
+    expect(
+      find.text('Remove the worktree ${p.basename(sibling)}?'),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('Remove'));
+    await settle();
+    expect(tab.app.tabs, isEmpty);
+    expect(find.text('${p.basename(sibling)} has changes'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await settle();
+    expect(Directory(sibling).existsSync(), isTrue);
+    await menu(row(sibling), 'Remove…');
+    await tester.tap(find.text('Remove'));
+    await settle();
+    await tester.tap(find.text('Remove anyway'));
+    await settle();
+    expect(Directory(sibling).existsSync(), isFalse);
+    expect(row(sibling), findsNothing);
+    // (The branch stays.)
+    expect(t.git(['branch', '--list', 'feature']), contains('feature'));
+
+    // The ones whose folders are gone: pruned from the header.
+    expect(row(gone), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('prune-worktrees')));
+    await settle();
+    expect(row(gone), findsNothing);
+    expect(find.text('WORKTREES'), findsNothing);
+
+    tab.app.closeTabs(List.of(tab.app.tabs));
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 2));
+  });
 }

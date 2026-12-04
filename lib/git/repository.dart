@@ -156,6 +156,54 @@ class Repository {
   Future<List<Worktree>> worktrees() async =>
       parseWorktrees(await _out(['worktree', 'list', '--porcelain']));
 
+  /// Adds a worktree at [folder] with [branch] checked out: an existing
+  /// local branch, or, given [newBranchFrom], a new one starting there (a
+  /// remote branch's, tracking it).
+  Future<void> addWorktree(
+    String folder,
+    String branch, {
+    String? newBranchFrom,
+  }) => _mutate(
+    () => _run([
+      'worktree',
+      'add',
+      if (newBranchFrom != null) ...[
+        '-b',
+        branch,
+        folder,
+        newBranchFrom,
+      ] else ...[
+        folder,
+        branch,
+      ],
+    ]),
+  );
+
+  /// Removes the worktree at [folder] (and its folder). Git refuses one
+  /// with changes unless [force], and a locked one: [force] unlocks it.
+  Future<void> removeWorktree(String folder, {bool force = false}) =>
+      _mutate(() async {
+        if (force) {
+          await _run(['worktree', 'unlock', folder], allowFailure: true);
+        }
+        await _run(['worktree', 'remove', if (force) '--force', folder]);
+      });
+
+  /// Forgets the worktrees whose folders are gone.
+  Future<void> pruneWorktrees() => _mutate(() => _run(['worktree', 'prune']));
+
+  Future<void> lockWorktree(String folder, {String reason = ''}) => _mutate(
+    () => _run([
+      'worktree',
+      'lock',
+      if (reason.isNotEmpty) ...['--reason', reason],
+      folder,
+    ]),
+  );
+
+  Future<void> unlockWorktree(String folder) =>
+      _mutate(() => _run(['worktree', 'unlock', folder]));
+
   /// Writes git's commit-graph cache if the repository has none. It makes
   /// history walks (and so graph loading) several times faster on large
   /// repositories; git itself maintains it during gc/maintenance, but fresh
