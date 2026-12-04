@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' show min;
 
 import 'package:flutter/material.dart';
 
@@ -63,6 +64,13 @@ class _SidebarState extends State<Sidebar> {
             .toList()
           ..sort((a, b) => b.name.compareTo(a.name));
     final stashes = tab.stashes.where((s) => _matches(s.message)).toList();
+    // Only with more than its own (a bare repository's isn't one).
+    final worktrees = tab.worktrees.length < 2
+        ? const <Worktree>[]
+        : [
+            for (final w in tab.worktrees)
+              if (!w.bare && _matches('${w.name} ${w.branch ?? ''}')) w,
+          ];
 
     final items = <Widget>[
       SectionHeader(
@@ -151,6 +159,16 @@ class _SidebarState extends State<Sidebar> {
             onDoubleTap: () => tab.applyStash(s, pop: false),
             menu: () => actions.stashMenu(s),
           ),
+      if (tab.worktrees.length > 1) ...[
+        SectionHeader(
+          title: 'Worktrees',
+          count: worktrees.length,
+          expanded: !_collapsed.contains('worktrees'),
+          onToggle: () => _toggle('worktrees'),
+        ),
+        if (!_collapsed.contains('worktrees'))
+          for (final w in worktrees) _worktreeTile(w, actions),
+      ],
     ];
 
     return Container(
@@ -177,6 +195,63 @@ class _SidebarState extends State<Sidebar> {
           Expanded(child: ListView(children: items)),
         ],
       ),
+    );
+  }
+}
+
+extension on _SidebarState {
+  /// A worktree: its folder, and what it has checked out. Click: its
+  /// commit in the graph; double click: open it in Gutter.
+  Widget _worktreeTile(Worktree w, RepoActions actions) {
+    final tab = widget.tab;
+    final here = tab.worktree?.path == w.path;
+    final missing = w.prunable != null;
+    final head = w.head;
+    final what =
+        w.branch ??
+        'detached ${head == null ? '' : head.substring(0, min(7, head.length))}';
+    return _RefTile(
+      key: ValueKey('worktree:${w.path}'),
+      label: w.name,
+      icon: here
+          ? Icons.check
+          : missing
+          ? Icons.folder_off_outlined
+          : Icons.folder_copy_outlined,
+      iconColor: here
+          ? AppColors.success
+          : missing
+          ? AppColors.textFaint
+          : AppColors.textDim,
+      bold: here,
+      tooltip: [
+        w.path,
+        if (w.main) 'The repository\'s own working tree',
+        if (w.locked case final why?) why.isEmpty ? 'Locked' : 'Locked: $why',
+        if (missing) 'Its folder is gone: Prune drops it',
+        if (!here && !missing) 'Double-click to open it',
+      ].join('\n'),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 120),
+            child: Text(
+              what,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 11, color: AppColors.textDim),
+            ),
+          ),
+          if (w.locked != null) ...[
+            const SizedBox(width: 4),
+            Icon(Icons.lock_outline, size: 12, color: AppColors.textDim),
+          ],
+        ],
+      ),
+      onTap: head == null || missing ? null : () => tab.jumpToSha(head),
+      onDoubleTap: here || missing ? null : () => actions.openWorktree(w),
+      menu: () => actions.worktreeMenu(w),
     );
   }
 }

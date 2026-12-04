@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:path/path.dart' as p;
 
 import '../../app/theme.dart';
 import '../../git/models.dart';
@@ -8,6 +9,7 @@ import '../dialogs/cleanup_branches_dialog.dart';
 import '../dialogs/dialogs.dart';
 import '../dialogs/interactive_rebase_dialog.dart';
 import '../dialogs/work_in_progress.dart';
+import '../shell/open_with_menu.dart';
 import '../widgets/common.dart';
 import '../widgets/common.dart' as common show menuItem;
 import 'repo_tab_controller.dart';
@@ -1040,6 +1042,33 @@ class RepoActions {
       case RefType.head:
         return const [];
     }
+  }
+
+  /// Opens the worktree [w] in Gutter: a tab of its own, or its tab.
+  Future<void> openWorktree(Worktree w) => tab.app.openRepo(w.path);
+
+  List<PopupMenuEntry<VoidCallback>> worktreeMenu(Worktree w) {
+    final here = p.equals(w.path, repo.path);
+    final missing = w.prunable != null;
+    return [
+      if (!here)
+        menuItem(
+          'Open',
+          () => openWorktree(w),
+          icon: Icons.open_in_new,
+          enabled: !missing,
+        ),
+      if (!missing) ...[
+        if (!here) const PopupMenuDivider(),
+        ...openWithItems(tab.app, w.path),
+      ],
+      const PopupMenuDivider(),
+      menuItem(
+        'Copy path',
+        () => copyToClipboard(tab.app, w.path),
+        icon: Icons.copy,
+      ),
+    ];
   }
 
   List<PopupMenuEntry<VoidCallback>> stashMenu(StashEntry s) => [

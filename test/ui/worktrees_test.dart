@@ -1,0 +1,147 @@
+import 'dart:io';
+
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:gutter/app/app_controller.dart';
+import 'package:gutter/app/settings_store.dart';
+import 'package:gutter/app/theme.dart';
+import 'package:gutter/ui/repo/repo_tab_controller.dart';
+import 'package:gutter/ui/sidebar/sidebar.dart';
+import 'package:path/path.dart' as p;
+
+import '../support/temp_repo.dart';
+
+void main() {
+  late TempRepo t;
+  late Directory added;
+  late String feature, review, gone;
+
+  setUp(() async {
+    t = await TempRepo.create();
+    added = Directory(
+      (await Directory.systemTemp.createTemp('gutter_wt_'))
+          .resolveSymbolicLinksSync(),
+    );
+    feature = p.join(added.path, 'feature');
+    review = p.join(added.path, 'review');
+    gone = p.join(added.path, 'gone');
+    t.commit('one', {'a.txt': '1\n'});
+    t.commit('two', {'a.txt': '2\n'});
+  });
+  tearDown(() {
+    t.dispose();
+    added.deleteSync(recursive: true);
+  });
+
+  Future<RepoTabController> pumpSidebar(WidgetTester tester) async {
+    late RepoTabController tab;
+    await tester.runAsync(() async {
+      tab = RepoTabController(t.repo, AppController(null, Settings()));
+      await tab.load();
+    });
+    addTearDown(tab.dispose);
+    tester.view.physicalSize = const Size(1200, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(),
+        home: Scaffold(
+          body: SizedBox(
+            width: 320,
+            child: ListenableBuilder(
+              listenable: tab,
+              builder: (_, _) => Sidebar(tab: tab),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    return tab;
+  }
+
+  Finder row(String path) => find.byKey(ValueKey('worktree:$path'));
+
+  testWidgets('one working tree: no section', (tester) async {
+    await pumpSidebar(tester);
+    expect(find.text('WORKTREES'), findsNothing);
+  });
+
+  testWidgets('worktrees: listed with what they have checked out; a double '
+      'click opens one', (tester) async {
+    t.git(['worktree', 'add', '-q', '-b', 'feature', feature]);
+    t.git(['worktree', 'add', '-q', '--detach', review, 'HEAD~1']);
+    t.git(['worktree', 'lock', '--reason', 'on usb', review]);
+    t.git(['worktree', 'add', '-q', '-b', 'old', gone]);
+    Directory(gone).deleteSync(recursive: true);
+    final tab = await pumpSidebar(tester);
+
+    expect(find.text('WORKTREES'), findsOneWidget);
+    for (final path in [t.path, feature, review, gone]) {
+      expect(row(path), findsOneWidget, reason: path);
+    }
+    // What each has: a branch, or a detached commit (and a lock).
+    String? trailing(String path) => tester
+        .widgetList<Text>(
+          find.descendant(of: row(path), matching: find.byType(Text)),
+        )
+        .last
+        .data;
+    expect(trailing(t.path), 'main');
+    expect(trailing(feature), 'feature');
+    expect(trailing(review), startsWith('detached '));
+    expect(
+      find.descendant(
+        of: row(review),
+        matching: find.byIcon(Icons.lock_outline),
+      ),
+      findsOneWidget,
+    );
+    // The current one, checked; a missing one, marked so.
+    expect(
+      find.descendant(of: row(t.path), matching: find.byIcon(Icons.check)),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: row(gone),
+        matching: find.byIcon(Icons.folder_off_outlined),
+      ),
+      findsOneWidget,
+    );
+
+    // A click: its commit in the graph.
+    await tester.tap(row(review));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(tab.selectedSha, t.git(['rev-parse', 'HEAD~1']).trim());
+
+    // The menu: open it, in apps, or copy its path.
+    await tester.tap(row(feature), buttons: kSecondaryButton);
+    await tester.pumpAndSettle();
+    expect(find.text('Open'), findsOneWidget);
+    expect(find.text('Copy path'), findsOneWidget);
+    await tester.tapAt(const Offset(1100, 850));
+    await tester.pumpAndSettle();
+
+    // A double click: open in a tab of its own.
+    await tester.tap(row(feature));
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.tap(row(feature));
+    await tester.pump();
+    // (Git answers in real time; what it starts, on the test's clock.)
+    for (var i = 0; i < 20 && tab.app.tabs.isEmpty; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 30)),
+      );
+      await tester.pump(const Duration(milliseconds: 30));
+    }
+    expect([for (final o in tab.app.tabs) o.repo.path], [feature]);
+
+    // (Its timers go with it.)
+    tab.app.closeTabs(List.of(tab.app.tabs));
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 2));
+  });
+}
