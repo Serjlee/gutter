@@ -74,5 +74,8 @@ prunable gitdir file points to non-existent location
     expect(await other.commonDir(), p.join(t.path, '.git'));
     expect(await other.gitDir(), isNot(p.join(t.path, '.git')));
     expect(await t.repo.commonDir(), p.join(t.path, '.git'));
+    // Which repository it belongs to, without asking git.
+    expect(other.mainWorktreePath, t.path);
+    expect(t.repo.mainWorktreePath, isNull);
   });
 }

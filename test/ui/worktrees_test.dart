@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:gutter/app/app_controller.dart';
 import 'package:gutter/app/settings_store.dart';
 import 'package:gutter/app/theme.dart';
+import 'package:gutter/git/repository.dart';
 import 'package:gutter/ui/repo/repo_tab_controller.dart';
 import 'package:gutter/ui/sidebar/sidebar.dart';
 import 'package:path/path.dart' as p;
@@ -181,5 +182,31 @@ void main() {
     tab.app.closeTabs(List.of(tab.app.tabs));
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 2));
+  });
+
+  testWidgets('a worktree tab is named after its repository, too', (
+    tester,
+  ) async {
+    final sibling = '${t.path}-login';
+    addTearDown(() => Directory(sibling).deleteSync(recursive: true));
+    t.git(['worktree', 'add', '-q', '-b', 'feature', feature]);
+    t.git(['worktree', 'add', '-q', '-b', 'login', sibling]);
+    final repoName = p.basename(t.path);
+    Future<String> nameOf(String path) async {
+      final tab = RepoTabController(
+        Repository(path),
+        AppController(null, Settings()),
+      );
+      await tab.load();
+      tab.dispose();
+      return tab.name;
+    }
+
+    await tester.runAsync(() async {
+      expect(await nameOf(t.path), repoName);
+      expect(await nameOf(feature), '$repoName · feature');
+      // (Not "repo · repo-login".)
+      expect(await nameOf(sibling), '$repoName · login');
+    });
   });
 }

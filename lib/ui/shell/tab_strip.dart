@@ -947,7 +947,11 @@ class _RepoTabState extends State<_RepoTab> {
               onSecondaryTapUp: (d) => widget.onMenu(d.globalPosition),
               child: _tipWhenHovered(
                 hover: _hover,
-                message: tab.repo.path,
+                message: [
+                  tab.repo.path,
+                  if (tab.repo.mainWorktreePath case final m?)
+                    'A worktree of $m',
+                ].join('\n'),
                 child: Stack(
                   children: [
                     Container(
