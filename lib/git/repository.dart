@@ -39,9 +39,13 @@ class Repository {
   String get name => p.basename(path);
 
   /// For a linked worktree, the working tree of the repository it belongs
-  /// to (its main one); null otherwise. Read from the `.git` file, which
-  /// points into the main git folder: no git needed.
-  late final String? mainWorktreePath = () {
+  /// to (its main one); null otherwise.
+  late final String? mainWorktreePath = mainWorktreeOf(path);
+
+  /// For the linked worktree at [path], the working tree of the repository
+  /// it belongs to (its main one); null otherwise. Read from its `.git`
+  /// file, which points into the main git folder: no git needed.
+  static String? mainWorktreeOf(String path) {
     try {
       final dotGit = File(p.join(path, '.git'));
       if (!dotGit.existsSync()) return null;
@@ -58,7 +62,7 @@ class Repository {
     } on FileSystemException {
       return null;
     }
-  }();
+  }
 
   /// Returns the worktree root containing [dir], or null if not a repo.
   static Future<String?> findRoot(String dir, {GitRunner? runner}) async =>

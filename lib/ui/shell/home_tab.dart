@@ -10,6 +10,7 @@ import '../../git/repository.dart';
 import '../dialogs/dialogs.dart';
 import '../dialogs/settings_dialog.dart';
 import '../dialogs/update_dialog.dart';
+import '../repo/repo_tab_controller.dart' show repoTitle;
 import '../widgets/common.dart';
 import 'git_missing_banner.dart';
 import 'open_with_menu.dart';
@@ -113,6 +114,18 @@ class _HomeTabState extends State<HomeTab> {
                     .compareTo(p.basename(b).toLowerCase()),
               );
         final recents = app.settings.recentRepos.take(8).toList();
+        // Worktrees go under their repository, when it's listed too.
+        final listed = {for (final r in repos) p.normalize(r)};
+        final top = <String>[];
+        final worktrees = <String, List<String>>{};
+        for (final r in repos) {
+          final main = _mainOf(r);
+          if (main != null && listed.contains(main)) {
+            (worktrees[main] ??= []).add(r);
+          } else {
+            top.add(r);
+          }
+        }
         return Container(
           color: AppColors.background,
           child: Row(
@@ -264,12 +277,12 @@ class _HomeTabState extends State<HomeTab> {
                               child: _Label('RECENT'),
                             ),
                             for (final r in recents)
-                              _RepoTile(app: app, path: r),
+                              _RepoTile(app: app, path: r, main: _mainOf(r)),
                             const SizedBox(height: 12),
                           ],
                           Padding(
                             padding: const EdgeInsets.fromLTRB(8, 8, 8, 4),
-                            child: _Label('ALL REPOSITORIES (${repos.length})'),
+                            child: _Label('ALL REPOSITORIES (${top.length})'),
                           ),
                           if (repos.isEmpty)
                             Padding(
@@ -279,7 +292,18 @@ class _HomeTabState extends State<HomeTab> {
                                 style: TextStyle(color: AppColors.textDim),
                               ),
                             ),
-                          for (final r in repos) _RepoTile(app: app, path: r),
+                          for (final r in top) ...[
+                            _RepoTile(app: app, path: r, main: _mainOf(r)),
+                            for (final w
+                                in worktrees[p.normalize(r)] ??
+                                    const <String>[])
+                              _RepoTile(
+                                app: app,
+                                path: w,
+                                main: r,
+                                nested: true,
+                              ),
+                          ],
                         ],
                       ),
                     ),
@@ -353,10 +377,27 @@ class _ActionButton extends StatelessWidget {
   );
 }
 
+/// The repository a linked worktree belongs to (see
+/// [Repository.mainWorktreeOf]), remembered: the dashboard asks often.
+final _mains = <String, String?>{};
+String? _mainOf(String path) =>
+    _mains.putIfAbsent(path, () => Repository.mainWorktreeOf(path));
+
 class _RepoTile extends StatefulWidget {
-  const _RepoTile({required this.app, required this.path});
+  const _RepoTile({
+    required this.app,
+    required this.path,
+    this.main,
+    this.nested = false,
+  });
   final AppController app;
   final String path;
+
+  /// The repository it's a worktree of, if it is one.
+  final String? main;
+
+  /// Listed under [main]: named by its folder alone.
+  final bool nested;
 
   @override
   State<_RepoTile> createState() => _RepoTileState();
@@ -407,7 +448,8 @@ class _RepoTileState extends State<_RepoTile> {
           ),
         ]),
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+          key: ValueKey('repo:${widget.path}'),
+          padding: EdgeInsets.fromLTRB(widget.nested ? 38 : 10, 7, 10, 7),
           decoration: BoxDecoration(
             color: _hover ? AppColors.hover : null,
             borderRadius: BorderRadius.circular(4),
@@ -415,13 +457,17 @@ class _RepoTileState extends State<_RepoTile> {
           child: Row(
             children: [
               Icon(
-                Icons.source_outlined,
-                size: 18,
+                widget.main == null
+                    ? Icons.source_outlined
+                    : Icons.folder_copy_outlined,
+                size: widget.main == null ? 18 : 16,
                 color: open ? AppColors.accent : AppColors.textDim,
               ),
               const SizedBox(width: 10),
               Text(
-                p.basename(widget.path),
+                widget.nested
+                    ? p.basename(widget.path)
+                    : repoTitle(widget.path, main: widget.main),
                 style: const TextStyle(
                   fontSize: 13,
                   fontWeight: FontWeight.w500,

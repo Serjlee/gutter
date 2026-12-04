@@ -456,22 +456,8 @@ class RepoTabController extends ChangeNotifier {
   /// Requests the graph to scroll to a row (consumed by the view).
   final scrollToRow = ValueNotifier<int?>(null);
 
-  /// The repository's name; a linked worktree's tells which one it is, as
-  /// "repo · folder" (the folder without a leading "repo-").
-  String get name {
-    final main = repo.mainWorktreePath;
-    if (main == null) return repo.name;
-    final repoName = p.basename(main);
-    var folder = repo.name;
-    for (final sep in ['-', '_', '.']) {
-      if (folder.startsWith('$repoName$sep') &&
-          folder.length > repoName.length + 1) {
-        folder = folder.substring(repoName.length + 1);
-        break;
-      }
-    }
-    return '$repoName · $folder';
-  }
+  /// The repository's name; a linked worktree's tells which one it is.
+  String get name => repoTitle(repo.path, main: repo.mainWorktreePath);
 
   String? get currentBranch => status.branch.head;
   bool get isDirty => !status.isClean;
@@ -1873,4 +1859,22 @@ List<Commit> mergeStashes(List<Commit> history, List<StashEntry> stashes) {
     if (i < history.length) out.add(history[i]);
   }
   return out;
+}
+
+/// A name for the repository at [path]: its folder's; for a linked
+/// worktree of [main], "repo · folder" (the folder without a leading
+/// "repo-").
+String repoTitle(String path, {String? main}) {
+  final name = p.basename(path);
+  if (main == null) return name;
+  final repoName = p.basename(main);
+  var folder = name;
+  for (final sep in ['-', '_', '.']) {
+    if (folder.startsWith('$repoName$sep') &&
+        folder.length > repoName.length + 1) {
+      folder = folder.substring(repoName.length + 1);
+      break;
+    }
+  }
+  return '$repoName · $folder';
 }

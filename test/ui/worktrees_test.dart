@@ -8,6 +8,7 @@ import 'package:gutter/app/settings_store.dart';
 import 'package:gutter/app/theme.dart';
 import 'package:gutter/git/repository.dart';
 import 'package:gutter/ui/repo/repo_tab_controller.dart';
+import 'package:gutter/ui/shell/home_tab.dart';
 import 'package:gutter/ui/sidebar/sidebar.dart';
 import 'package:path/path.dart' as p;
 
@@ -287,5 +288,58 @@ void main() {
     tab.app.closeTabs(List.of(tab.app.tabs));
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 2));
+  });
+
+  testWidgets('the dashboard lists worktrees under their repository', (
+    tester,
+  ) async {
+    final sibling = '${t.path}-login';
+    addTearDown(() => Directory(sibling).deleteSync(recursive: true));
+    t.git(['worktree', 'add', '-q', '-b', 'feature', feature]);
+    t.git(['worktree', 'add', '-q', '-b', 'login', sibling]);
+    // An unrelated one, in between by name.
+    final other = await tester.runAsync(TempRepo.create);
+    addTearDown(other!.dispose);
+    final app = AppController(
+      null,
+      Settings()
+        ..knownRepos = [feature, sibling, other.path, t.path]
+        ..recentRepos = [sibling],
+    );
+    tester.view.physicalSize = const Size(1400, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(),
+        home: Scaffold(body: HomeTab(app: app)),
+      ),
+    );
+    await tester.pump();
+
+    final repoName = p.basename(t.path);
+    double top(String path) =>
+        tester.getTopLeft(find.byKey(ValueKey('repo:$path')).last).dy;
+    double left(String path) => tester
+        .getTopLeft(
+          find
+              .descendant(
+                of: find.byKey(ValueKey('repo:$path')).last,
+                matching: find.byType(Icon),
+              )
+              .first,
+        )
+        .dx;
+    // Its worktrees right after it, indented, by folder.
+    final order = [t.path, feature, sibling]
+      ..sort((a, b) => top(a).compareTo(top(b)));
+    expect(order, [t.path, feature, sibling]);
+    expect(top(sibling) - top(t.path), lessThan(100));
+    expect(left(feature), greaterThan(left(t.path)));
+    expect(left(other.path), left(t.path));
+    expect(find.text(p.basename(sibling)), findsOneWidget);
+    expect(find.text('ALL REPOSITORIES (2)'), findsOneWidget);
+    // In recents, named after both.
+    expect(find.text('$repoName · login'), findsOneWidget);
   });
 }
