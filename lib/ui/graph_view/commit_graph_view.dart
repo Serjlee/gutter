@@ -975,6 +975,9 @@ class _PillData {
   GitRef? local;
   final remotes = <GitRef>[];
   GitRef? tag;
+
+  /// The other worktree [local] is checked out in, if any.
+  Worktree? worktree;
   bool get isHead => local?.isHead ?? false;
   GitRef get primary => local ?? tag ?? remotes.first;
 
@@ -1015,10 +1018,9 @@ class _RefPills extends StatelessWidget {
     for (final r in refs) {
       switch (r.type) {
         case RefType.localBranch:
-          (pills['b:${r.name}'] ??= _PillData(
-            r.name,
-            RefType.localBranch,
-          )).local = r;
+          (pills['b:${r.name}'] ??= _PillData(r.name, RefType.localBranch))
+            ..local = r
+            ..worktree = actions.tab.worktreeOf(r.name);
         case RefType.remoteBranch:
           final key = 'b:${r.remoteBranchName}';
           final hasLocal = refs.any(
@@ -1265,6 +1267,7 @@ class _RefPills extends StatelessWidget {
 
   static List<IconData> _icons(_PillData p) => [
     if (p.local != null) Icons.laptop_mac,
+    if (p.worktree != null) Icons.folder_copy_outlined,
     if (p.remotes.isNotEmpty) Icons.cloud_outlined,
     if (p.tag != null) Icons.sell_outlined,
   ];
@@ -1289,6 +1292,7 @@ class _RefPills extends StatelessWidget {
       child: Tooltip(
         message: [
           if (p.local != null) p.local!.name,
+          if (p.worktree case final w?) 'checked out in worktree ${w.name}',
           ...p.remotes.map((r) => r.name),
           if (p.tag != null) 'tag ${p.tag!.name}',
           if (p.local?.upstream != null &&

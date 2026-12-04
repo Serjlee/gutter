@@ -144,4 +144,42 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 2));
   });
+
+  testWidgets('a branch checked out in another worktree: marked, and its '
+      'checkout opens that worktree', (tester) async {
+    t.git(['worktree', 'add', '-q', '-b', 'feature', feature]);
+    final tab = await pumpSidebar(tester);
+    expect(find.byKey(const ValueKey('in-worktree-feature')), findsOneWidget);
+    expect(find.byKey(const ValueKey('in-worktree-main')), findsNothing);
+
+    Future<void> doubleClick(Finder f) async {
+      await tester.tap(f);
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(f);
+      await tester.pumpAndSettle();
+    }
+
+    // Instead of git's refusal, the worktree: kept here, when cancelled.
+    final branch = find.byKey(const ValueKey('refs/heads/feature'));
+    await doubleClick(branch);
+    expect(find.text('feature is in another worktree'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(tab.app.tabs, isEmpty);
+    expect(t.git(['branch', '--show-current']).trim(), 'main');
+
+    await doubleClick(branch);
+    await tester.tap(find.text('Open feature'));
+    for (var i = 0; i < 20 && tab.app.tabs.isEmpty; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 30)),
+      );
+      await tester.pump(const Duration(milliseconds: 30));
+    }
+    expect([for (final o in tab.app.tabs) o.repo.path], [feature]);
+
+    tab.app.closeTabs(List.of(tab.app.tabs));
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 2));
+  });
 }

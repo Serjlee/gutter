@@ -100,7 +100,24 @@ class _SidebarState extends State<Sidebar> {
             icon: r.isHead ? Icons.check : Icons.call_split,
             iconColor: r.isHead ? AppColors.success : AppColors.localBranch,
             bold: r.isHead,
-            trailing: _AheadBehind(ref: r),
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _AheadBehind(ref: r),
+                if (tab.worktreeOf(r.name) case final w?) ...[
+                  const SizedBox(width: 4),
+                  Tooltip(
+                    message: 'Checked out in worktree ${w.name}',
+                    child: Icon(
+                      Icons.folder_copy_outlined,
+                      key: ValueKey('in-worktree-${r.name}'),
+                      size: 13,
+                      color: AppColors.textDim,
+                    ),
+                  ),
+                ],
+              ],
+            ),
             onTap: () => tab.jumpToSha(r.sha),
             onDoubleTap: r.isHead ? null : () => actions.checkoutRef(r),
             menu: () => actions.refMenu(r),

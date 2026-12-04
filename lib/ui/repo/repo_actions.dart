@@ -46,6 +46,17 @@ class RepoActions {
   // ------------------------------------------------------------ branches
 
   Future<void> checkoutRef(GitRef ref) async {
+    // Git checks a branch out in one worktree at a time: open that one.
+    final branch = switch (ref.type) {
+      RefType.localBranch => ref.name,
+      RefType.remoteBranch => ref.remoteBranchName,
+      _ => null,
+    };
+    if (branch != null) {
+      if (tab.worktreeOf(branch) case final w?) {
+        return _offerWorktree(branch, w);
+      }
+    }
     if (ref.type == RefType.remoteBranch) {
       RemoteCheckout? result;
       final ok = await tab.run(
@@ -69,6 +80,29 @@ class RepoActions {
     } else {
       await checkoutDetached(ref.sha);
     }
+  }
+
+  /// [branch] is checked out in the worktree [w], so not here: offers to
+  /// open [w] instead (or, its folder gone, says to prune it).
+  Future<void> _offerWorktree(String branch, Worktree w) async {
+    if (w.prunable != null) {
+      tab.app.notify(
+        '$branch is checked out in the worktree ${w.name}, whose folder is '
+        'gone: prune it (Worktrees, in the sidebar) to check $branch out '
+        'here.',
+        warning: true,
+      );
+      return;
+    }
+    final open = await confirm(
+      context,
+      title: '$branch is in another worktree',
+      message:
+          'Git checks a branch out in one worktree at a time, and $branch '
+          'is checked out in ${w.name} (${w.path}).\n\nOpen that worktree?',
+      confirmLabel: 'Open ${w.name}',
+    );
+    if (open) await openWorktree(w);
   }
 
   /// [local] (now checked out) and [remote] have diverged, say after a
