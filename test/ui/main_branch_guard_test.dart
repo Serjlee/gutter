@@ -142,6 +142,36 @@ void main() {
     await settle();
     expect(t.subjects().first, 'change 4');
 
+    // A branch of another name tracking origin/main: its push lands on
+    // main, so it asks (its commits don't: they stay local).
+    await tester.runAsync(() async {
+      t.git(['reset', '-q', '--hard']);
+      t.git(['remote', 'set-head', 'origin', 'main']);
+      t.git(['checkout', '-q', '-b', 'dev', '--track', 'origin/main']);
+      await tab.refresh();
+    });
+    await stage('6\n');
+    unawaited(actions.commit());
+    await settle();
+    expect(find.text('Commit to dev?'), findsNothing);
+    expect(t.subjects().first, 'change 6');
+    final mainBefore = remoteMain();
+    unawaited(actions.push());
+    await settle();
+    expect(find.text('Push dev to main?'), findsOneWidget);
+    expect(
+      find.textContaining('push dev straight to main (origin/main)'),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('Cancel'));
+    await settle();
+    expect(remoteMain(), mainBefore);
+    unawaited(actions.push());
+    await settle();
+    await tester.tap(find.text('Push to main'));
+    await settle();
+    expect(remoteMain(), t.git(['rev-parse', 'dev']).trim());
+
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 2));
   });

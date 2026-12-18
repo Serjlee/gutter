@@ -727,32 +727,49 @@ class RepoActions {
 
   /// Before committing ([push] false) or pushing straight to [branch]:
   /// when it's main or master, or the remote's default branch, asks first,
-  /// unless told not to for this repository. Whether to go ahead.
+  /// unless told not to for this repository. A push goes by where it lands:
+  /// a branch of another name tracking origin/main asks too. Whether to go
+  /// ahead.
   Future<bool> _confirmMainBranch(String? branch, {required bool push}) async {
     if (branch == null ||
         tab.app.settings.mainBranchUnguarded.contains(repo.path)) {
       return true;
     }
-    if (!RepoTabController.isMainBranch(branch)) {
+    final target = push ? tab.pushTarget(branch) : null;
+    // Its name where it goes: on the remote, for a push.
+    final landing = target?.branch ?? branch;
+    if (!RepoTabController.isMainBranch(landing)) {
       try {
-        if (await repo.defaultBranch() != branch) return true;
+        // (The default branch is known for origin.)
+        if ((target != null && target.remote != 'origin') ||
+            await repo.defaultBranch() != landing) {
+          return true;
+        }
       } catch (_) {
         return true;
       }
       if (!context.mounted) return false;
     }
-    final target = push ? tab.pushTarget(branch) : null;
+    final renamed = landing != branch;
     final (ok, optOut) = await confirmWithOptOut(
       context,
-      title: push ? 'Push to $branch?' : 'Commit to $branch?',
-      message: push
-          ? 'You are about to push straight to $branch'
+      title: !push
+          ? 'Commit to $branch?'
+          : renamed
+          ? 'Push $branch to $landing?'
+          : 'Push to $branch?',
+      message: !push
+          ? 'You are about to commit straight to $branch. Is this '
+                'something you actually want to do?'
+          : renamed
+          ? 'You are about to push $branch straight to $landing ($target): '
+                '$branch tracks it. Is this something you actually want to '
+                'do?'
+          : 'You are about to push straight to $branch'
                 '${target == null ? '' : ' ($target)'}. Is this something '
-                'you actually want to do?'
-          : 'You are about to commit straight to $branch. Is this '
-                'something you actually want to do?',
+                'you actually want to do?',
       optOutLabel: 'Don\'t ask again for this repository',
-      confirmLabel: push ? 'Push to $branch' : 'Commit to $branch',
+      confirmLabel: push ? 'Push to $landing' : 'Commit to $branch',
     );
     if (optOut) tab.app.unguardMainBranch(repo.path);
     return ok;
