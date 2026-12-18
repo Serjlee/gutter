@@ -990,6 +990,12 @@ class RepoActions {
           icon: Icons.merge,
         ),
         menuItem(
+          'Cherry-pick commit…',
+          () => cherryPick(c),
+          icon: Icons.content_copy,
+        ),
+        const PopupMenuDivider(),
+        menuItem(
           'Rebase ${branch ?? 'HEAD'} onto this…',
           () => rebaseOnto(c.sha, _short(c.sha)),
           icon: Icons.low_priority,
@@ -1000,11 +1006,7 @@ class RepoActions {
           icon: Icons.format_list_numbered,
           enabled: tab.operation == RepoOperation.none,
         ),
-        menuItem(
-          'Cherry-pick commit…',
-          () => cherryPick(c),
-          icon: Icons.content_copy,
-        ),
+        const PopupMenuDivider(),
       ],
       if (inHead)
         menuItem(
@@ -1072,6 +1074,7 @@ class RepoActions {
               () => merge(ref.name, ref.name),
               icon: Icons.merge,
             ),
+            const PopupMenuDivider(),
             menuItem(
               'Rebase $branch onto ${ref.name}…',
               () => rebaseOnto(ref.name, ref.name),
@@ -1161,6 +1164,7 @@ class RepoActions {
             () => merge(ref.name, ref.name),
             icon: Icons.merge,
           ),
+          const PopupMenuDivider(),
           menuItem(
             'Rebase $branch onto ${ref.name}…',
             () => rebaseOnto(ref.name, ref.name),
@@ -1172,6 +1176,7 @@ class RepoActions {
             icon: Icons.format_list_numbered,
             enabled: tab.operation == RepoOperation.none,
           ),
+          const PopupMenuDivider(),
           menuItem(
             'Create branch here…',
             () => createBranch(at: ref.name),
