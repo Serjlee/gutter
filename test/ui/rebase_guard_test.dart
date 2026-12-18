@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:gutter/app/app_controller.dart';
 import 'package:gutter/app/settings_store.dart';
 import 'package:gutter/app/theme.dart';
+import 'package:gutter/git/models.dart' show Commit;
 import 'package:gutter/git/rebase_plan.dart';
 import 'package:gutter/git/repository.dart';
 import 'package:gutter/ui/dialogs/interactive_rebase_dialog.dart';
@@ -17,7 +18,7 @@ import '../support/temp_repo.dart';
 /// main: one, two, three; feature (from one): f1, f2.
 void main() {
   late TempRepo t;
-  late String one, f1, mainTip, featureTip;
+  late String one, mainTip, featureTip;
   late RepoTabController tab;
   late List<String> messages;
 
@@ -25,7 +26,7 @@ void main() {
     t = await TempRepo.create();
     one = t.commit('one', {'a.txt': '1\n'});
     t.git(['checkout', '-q', '-b', 'feature']);
-    f1 = t.commit('f1', {'f.txt': '1\n'});
+    t.commit('f1', {'f.txt': '1\n'});
     featureTip = t.commit('f2', {'f.txt': '2\n'});
     t.git(['checkout', '-q', 'main']);
     t.commit('two', {'a.txt': '2\n'});
@@ -75,24 +76,75 @@ void main() {
     await tester.pump(const Duration(seconds: 2));
   }
 
-  testWidgets('an interactive rebase from another branch\'s commit is '
-      'refused: it would move the current branch instead', (tester) async {
+  /// The labels of [entries], shown as a context menu.
+  Future<List<String>> labels(
+    WidgetTester tester,
+    BuildContext context,
+    List<PopupMenuEntry<VoidCallback>> entries,
+  ) async {
+    unawaited(showContextMenu(context, Offset.zero, entries));
+    await tester.pumpAndSettle();
+    final out = [
+      for (final e in find.byType(Text).evaluate())
+        (e.widget as Text).data ?? '',
+    ];
+    await tester.tapAt(const Offset(790, 590));
+    await tester.pumpAndSettle();
+    return out;
+  }
+
+  /// Starts the prepared interactive rebase, every commit picked.
+  Future<void> start(WidgetTester tester, BuildContext context) async {
+    final session = tab.rebaseSession.value!;
+    unawaited(startInteractiveRebase(context, tab, RebasePlan(session.steps)));
+    await settle(tester);
+  }
+
+  testWidgets('an interactive rebase onto another branch\'s commit lands on '
+      'that commit; "from here" is for the current branch\'s own', (
+    tester,
+  ) async {
     final context = await pump(tester);
-    final commit = tab.graph.history.firstWhere((c) => c.sha == f1);
-    // From the commit's own menu (its parent is in main's history too).
-    await tester.runAsync(
-      () => RepoActions(context, tab).interactiveRebaseIncluding(commit),
+    final actions = RepoActions(context, tab);
+    Commit commit(String sha) =>
+        tab.graph.history.firstWhere((c) => c.sha == sha);
+
+    // What each offers.
+    final own = await labels(tester, context, actions.commitMenu(commit(one)));
+    expect(own, contains('Interactive rebase main from here…'));
+    expect(own, isNot(contains('Interactive rebase main onto this…')));
+    final other = await labels(
+      tester,
+      context,
+      actions.commitMenu(commit(featureTip)),
     );
-    expect(tab.rebaseSession.value, isNull);
-    // From a base off main's history.
+    expect(other, contains('Interactive rebase main onto this…'));
+    expect(other, isNot(contains('Interactive rebase main from here…')));
+    // Side by side.
+    expect(
+      other.indexOf('Interactive rebase main onto this…'),
+      other.indexOf('Rebase main onto this…') + 1,
+    );
+
+    // "From here" on another branch's commit would land on its parent.
     await tester.runAsync(
-      () => showInteractiveRebase(context, tab, featureTip, baseLabel: 'f2'),
+      () => actions.interactiveRebaseIncluding(commit(featureTip)),
     );
     expect(tab.rebaseSession.value, isNull);
     await tester.pump();
-    expect(messages, hasLength(2));
-    expect(messages, everyElement(contains("isn't in the history of main")));
-    expect((sha('main'), sha('feature')), (mainTip, featureTip));
+    expect(messages.single, contains("isn't in the history of main"));
+
+    // Onto it: main's own commits, on top of exactly that one.
+    await tester.runAsync(
+      () => actions.interactiveRebaseOnto(featureTip, 'f2'),
+    );
+    final session = tab.rebaseSession.value!;
+    expect([for (final s in session.steps) s.subject], ['two', 'three']);
+    expect((session.branch, session.baseLabel), ('main', 'f2'));
+    await start(tester, context);
+    expect(sha('main~2'), featureTip);
+    expect(sha('feature'), featureTip);
+    expect(t.subjects(), ['three', 'two', 'f2', 'f1', 'one']);
     await done(tester);
   });
 
@@ -128,6 +180,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Rebase main onto feature…'), findsOneWidget);
     expect(find.text('Rebase feature onto main…'), findsOneWidget);
+    expect(find.text('Interactive rebase main onto feature…'), findsOneWidget);
+    expect(find.text('Interactive rebase feature onto main…'), findsOneWidget);
     await tester.tapAt(const Offset(790, 590));
     await tester.pumpAndSettle();
 
@@ -183,4 +237,25 @@ void main() {
       expect(sha('feature~2'), mainTip);
     },
   );
+
+  testWidgets('interactive rebase of another branch onto the current one: '
+      'checked out, then edited', (tester) async {
+    final context = await pump(tester);
+    final feature = tab.refs.firstWhere(
+      (r) => r.fullName == 'refs/heads/feature',
+    );
+    await tester.runAsync(
+      () =>
+          RepoActions(context, tab).interactiveRebaseBranchOntoCurrent(feature),
+    );
+    await settle(tester);
+    final session = tab.rebaseSession.value!;
+    expect((session.branch, session.baseLabel), ('feature', 'main'));
+    expect([for (final s in session.steps) s.subject], ['f1', 'f2']);
+    await start(tester, context);
+    expect(sha('main'), mainTip);
+    expect(sha('feature~2'), mainTip);
+    expect(t.subjects(), ['f2', 'f1', 'three', 'two', 'one']);
+    await done(tester);
+  });
 }

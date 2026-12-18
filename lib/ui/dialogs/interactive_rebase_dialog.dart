@@ -12,7 +12,8 @@ import '../widgets/common.dart';
 import 'work_in_progress.dart';
 
 /// Opens the interactive rebase editor for `base..HEAD` (null base: root),
-/// docked under the graph: the tab is read-only until the rebase is started
+/// which go onto [base]: HEAD's own history to edit it, or another
+/// branch's to move onto it as well. Docked under the graph: the tab is read-only until the rebase is started
 /// or cancelled.
 Future<void> showInteractiveRebase(
   BuildContext context,
@@ -31,16 +32,6 @@ Future<void> showInteractiveRebase(
   HeadState head;
   try {
     head = await tab.repo.head();
-    // Only HEAD's own history: from a base off it, the plan would move
-    // HEAD's branch onto that base instead.
-    if (base != null && !await tab.repo.inHeadHistory(base)) {
-      tab.app.notify(
-        'That isn\'t in the history of ${head.branch ?? 'HEAD'}: check out '
-        'a branch that has it to rebase it interactively.',
-        warning: true,
-      );
-      return;
-    }
     steps = await tab.repo.rebaseCandidates(base);
     hasMerges = await tab.repo.rangeHasMerges(base);
   } catch (e) {

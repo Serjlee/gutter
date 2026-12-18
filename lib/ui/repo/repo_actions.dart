@@ -406,16 +406,16 @@ class RepoActions {
     );
   }
 
-  /// Interactive rebase of [commit] and its descendants up to HEAD.
+  /// Interactive rebase of [commit] and its descendants up to HEAD: the
+  /// current branch's history, edited in place.
   Future<void> interactiveRebaseIncluding(Commit commit) async {
-    // Only HEAD's own history: from a commit of another branch, the rebase
-    // would move HEAD's branch onto that one instead.
+    // Only HEAD's own history: for another branch's commit, it would land
+    // on that commit's parent (see [interactiveRebaseOnto]).
     try {
       if (!await repo.inHeadHistory(commit.sha)) {
         tab.app.notify(
           '${_short(commit.sha)} isn\'t in the history of '
-          '${tab.currentBranch ?? 'HEAD'}: check out a branch that has it '
-          'to rebase it interactively.',
+          '${tab.currentBranch ?? 'HEAD'}: rebase onto it instead.',
           warning: true,
         );
         return;
@@ -434,6 +434,25 @@ class RepoActions {
       baseRef,
       baseLabel: baseRef == null ? 'root' : _short(baseRef),
     );
+  }
+
+  /// Interactive rebase of the current branch onto [ref] ([label]): its
+  /// commits that [ref] doesn't have, edited and replayed on top of it.
+  Future<void> interactiveRebaseOnto(String ref, String label) =>
+      showInteractiveRebase(context, tab, ref, baseLabel: label);
+
+  /// Checks out [ref] (a local branch), then opens the interactive rebase
+  /// of it onto the branch that was checked out.
+  Future<void> interactiveRebaseBranchOntoCurrent(GitRef ref) async {
+    final onto = tab.currentBranch;
+    if (onto == null) return;
+    // It gets checked out: not where another worktree has it.
+    if (tab.worktreeOf(ref.name) case final w?) {
+      return _offerWorktree(ref.name, w);
+    }
+    if (!await tab.run('Checkout', () => repo.checkout(ref.name))) return;
+    if (!context.mounted) return;
+    await showInteractiveRebase(context, tab, onto, baseLabel: onto);
   }
 
   // ------------------------------------------------------------- commits
@@ -976,17 +995,24 @@ class RepoActions {
           icon: Icons.low_priority,
         ),
         menuItem(
+          'Interactive rebase ${branch ?? 'HEAD'} onto this…',
+          () => interactiveRebaseOnto(c.sha, _short(c.sha)),
+          icon: Icons.format_list_numbered,
+          enabled: tab.operation == RepoOperation.none,
+        ),
+        menuItem(
           'Cherry-pick commit…',
           () => cherryPick(c),
           icon: Icons.content_copy,
         ),
       ],
-      menuItem(
-        'Interactive rebase from here…',
-        () => interactiveRebaseIncluding(c),
-        icon: Icons.format_list_numbered,
-        enabled: tab.operation == RepoOperation.none,
-      ),
+      if (inHead)
+        menuItem(
+          'Interactive rebase ${branch ?? 'HEAD'} from here…',
+          () => interactiveRebaseIncluding(c),
+          icon: Icons.format_list_numbered,
+          enabled: tab.operation == RepoOperation.none,
+        ),
       menuItem(
         'Reword message…',
         () => reword(c),
@@ -1051,12 +1077,25 @@ class RepoActions {
               () => rebaseOnto(ref.name, ref.name),
               icon: Icons.low_priority,
             ),
-            if (tab.currentBranch != null)
+            menuItem(
+              'Interactive rebase $branch onto ${ref.name}…',
+              () => interactiveRebaseOnto(ref.name, ref.name),
+              icon: Icons.format_list_numbered,
+              enabled: tab.operation == RepoOperation.none,
+            ),
+            if (tab.currentBranch != null) ...[
               menuItem(
                 'Rebase ${ref.name} onto $branch…',
                 () => rebaseBranchOntoCurrent(ref),
                 icon: Icons.low_priority,
               ),
+              menuItem(
+                'Interactive rebase ${ref.name} onto $branch…',
+                () => interactiveRebaseBranchOntoCurrent(ref),
+                icon: Icons.format_list_numbered,
+                enabled: tab.operation == RepoOperation.none,
+              ),
+            ],
           ],
           const PopupMenuDivider(),
           menuItem(
@@ -1126,6 +1165,12 @@ class RepoActions {
             'Rebase $branch onto ${ref.name}…',
             () => rebaseOnto(ref.name, ref.name),
             icon: Icons.low_priority,
+          ),
+          menuItem(
+            'Interactive rebase $branch onto ${ref.name}…',
+            () => interactiveRebaseOnto(ref.name, ref.name),
+            icon: Icons.format_list_numbered,
+            enabled: tab.operation == RepoOperation.none,
           ),
           menuItem(
             'Create branch here…',
