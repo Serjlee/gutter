@@ -338,18 +338,72 @@ class RepoActions {
     await tab.run('Merge', () => repo.merge(ref, mode: mode, expect: head));
   }
 
+  /// Rebases the current branch onto [ref] ([label]): its commits go on top
+  /// of [ref], which stays as it is.
   Future<void> rebaseOnto(String ref, String label) async {
     final head = tab.head;
     final branch = head.branch ?? 'HEAD';
-    final ok = await confirm(
-      context,
-      title: 'Rebase',
-      message: 'Rebase $branch onto $label?',
-      confirmLabel: 'Rebase',
+    final ok = await _confirmRebase(
+      moving: branch,
+      onto: ref,
+      ontoLabel: label,
     );
     if (!ok || !context.mounted) return;
     if (!await resolveWorkInProgress(context, tab, action: 'rebase')) return;
     await tab.run('Rebase', () => repo.rebase(ref, expect: head));
+  }
+
+  /// Checks out [ref] (a local branch) and rebases it onto the current
+  /// branch, which stays as it is.
+  Future<void> rebaseBranchOntoCurrent(GitRef ref) async {
+    final head = tab.head;
+    final onto = head.branch;
+    if (onto == null) return;
+    final branch = ref.name;
+    // Rebasing checks it out: not where another worktree has it.
+    if (tab.worktreeOf(branch) case final w?) {
+      return _offerWorktree(branch, w);
+    }
+    final ok = await _confirmRebase(
+      moving: branch,
+      onto: onto,
+      ontoLabel: onto,
+    );
+    if (!ok || !context.mounted) return;
+    if (!await resolveWorkInProgress(context, tab, action: 'rebase')) return;
+    await tab.run(
+      'Rebase',
+      () => repo.rebaseBranch(branch, onto: onto, expect: head),
+    );
+  }
+
+  /// Asks before rebasing [moving] onto [onto]: says which branch is
+  /// rewritten, and which stays.
+  Future<bool> _confirmRebase({
+    required String moving,
+    required String onto,
+    required String ontoLabel,
+  }) async {
+    int? n;
+    try {
+      n = await repo.countAhead(onto, moving);
+    } catch (_) {}
+    if (!context.mounted) return false;
+    final commits = switch (n) {
+      null => 'The commits of $moving that $ontoLabel doesn\'t have are',
+      1 => 'The commit of $moving that $ontoLabel doesn\'t have is',
+      _ => 'The $n commits of $moving that $ontoLabel doesn\'t have are',
+    };
+    return confirm(
+      context,
+      title: 'Rebase $moving onto $ontoLabel?',
+      message: n == 0
+          ? '$moving has no commits that $ontoLabel doesn\'t: it moves up to '
+                '$ontoLabel. $ontoLabel stays as it is.'
+          : '$commits replayed on top of $ontoLabel.\n\n'
+                '$moving is rewritten; $ontoLabel stays as it is.',
+      confirmLabel: 'Rebase $moving',
+    );
   }
 
   /// Interactive rebase of [commit] and its descendants up to HEAD.
@@ -997,6 +1051,12 @@ class RepoActions {
               () => rebaseOnto(ref.name, ref.name),
               icon: Icons.low_priority,
             ),
+            if (tab.currentBranch != null)
+              menuItem(
+                'Rebase ${ref.name} onto $branch…',
+                () => rebaseBranchOntoCurrent(ref),
+                icon: Icons.low_priority,
+              ),
           ],
           const PopupMenuDivider(),
           menuItem(

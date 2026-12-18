@@ -899,6 +899,17 @@ class Repository {
     await _run(['rebase', onto]);
   });
 
+  /// Checks out [branch] and rebases it onto [onto] (`git rebase onto
+  /// branch`); given [expect], only if HEAD is still there.
+  Future<void> rebaseBranch(
+    String branch, {
+    required String onto,
+    HeadState? expect,
+  }) => _mutate(() async {
+    await _expectHead(expect);
+    await _run(['rebase', onto, branch]);
+  });
+
   /// Where HEAD is: its branch (null when detached) and commit.
   Future<HeadState> head() async {
     final branch = await _run([

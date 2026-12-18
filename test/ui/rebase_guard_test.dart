@@ -10,6 +10,7 @@ import 'package:gutter/git/repository.dart';
 import 'package:gutter/ui/dialogs/interactive_rebase_dialog.dart';
 import 'package:gutter/ui/repo/repo_actions.dart';
 import 'package:gutter/ui/repo/repo_tab_controller.dart';
+import 'package:gutter/ui/widgets/common.dart' show showContextMenu;
 
 import '../support/temp_repo.dart';
 
@@ -113,6 +114,53 @@ void main() {
     expect(tab.rebaseSession.value, isNull);
     expect((sha('main'), sha('copy')), (mainTip, mainTip));
     expect(messages.last, contains('HEAD is on copy now'));
+    await done(tester);
+  });
+
+  testWidgets('a branch\'s menu rebases either one onto the other, and '
+      'says which is rewritten', (tester) async {
+    final context = await pump(tester);
+    final actions = RepoActions(context, tab);
+    final feature = tab.refs.firstWhere(
+      (r) => r.fullName == 'refs/heads/feature',
+    );
+    unawaited(showContextMenu(context, Offset.zero, actions.refMenu(feature)));
+    await tester.pumpAndSettle();
+    expect(find.text('Rebase main onto feature…'), findsOneWidget);
+    expect(find.text('Rebase feature onto main…'), findsOneWidget);
+    await tester.tapAt(const Offset(790, 590));
+    await tester.pumpAndSettle();
+
+    // The checked-out one onto it: what moves, and what stays.
+    unawaited(actions.rebaseOnto('feature', 'feature'));
+    await settle(tester);
+    expect(find.text('Rebase main onto feature?'), findsOneWidget);
+    expect(
+      find.textContaining("The 2 commits of main that feature doesn't have"),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining('main is rewritten; feature stays as it is'),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('Cancel'));
+    await settle(tester);
+    expect((sha('main'), sha('feature')), (mainTip, featureTip));
+
+    // It onto the checked-out one: checked out, and rebased.
+    unawaited(actions.rebaseBranchOntoCurrent(feature));
+    await settle(tester);
+    expect(find.text('Rebase feature onto main?'), findsOneWidget);
+    expect(
+      find.textContaining('feature is rewritten; main stays as it is'),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('Rebase feature'));
+    await settle(tester);
+    expect(sha('main'), mainTip);
+    expect(sha('feature~2'), mainTip);
+    expect(t.git(['branch', '--show-current']).trim(), 'feature');
+    expect(t.subjects(), ['f2', 'f1', 'three', 'two', 'one']);
     await done(tester);
   });
 
