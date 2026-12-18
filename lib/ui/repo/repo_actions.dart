@@ -306,7 +306,8 @@ class RepoActions {
   // --------------------------------------------------------------- merge
 
   Future<void> merge(String ref, String label) async {
-    final branch = tab.currentBranch ?? 'HEAD';
+    final head = tab.head;
+    final branch = head.branch ?? 'HEAD';
     final mode = await chooseOption<MergeMode>(
       context,
       title: 'Merge $label into $branch',
@@ -334,11 +335,12 @@ class RepoActions {
       ],
     );
     if (mode == null) return;
-    await tab.run('Merge', () => repo.merge(ref, mode: mode));
+    await tab.run('Merge', () => repo.merge(ref, mode: mode, expect: head));
   }
 
   Future<void> rebaseOnto(String ref, String label) async {
-    final branch = tab.currentBranch ?? 'HEAD';
+    final head = tab.head;
+    final branch = head.branch ?? 'HEAD';
     final ok = await confirm(
       context,
       title: 'Rebase',
@@ -347,11 +349,28 @@ class RepoActions {
     );
     if (!ok || !context.mounted) return;
     if (!await resolveWorkInProgress(context, tab, action: 'rebase')) return;
-    await tab.run('Rebase', () => repo.rebase(ref));
+    await tab.run('Rebase', () => repo.rebase(ref, expect: head));
   }
 
   /// Interactive rebase of [commit] and its descendants up to HEAD.
   Future<void> interactiveRebaseIncluding(Commit commit) async {
+    // Only HEAD's own history: from a commit of another branch, the rebase
+    // would move HEAD's branch onto that one instead.
+    try {
+      if (!await repo.inHeadHistory(commit.sha)) {
+        tab.app.notify(
+          '${_short(commit.sha)} isn\'t in the history of '
+          '${tab.currentBranch ?? 'HEAD'}: check out a branch that has it '
+          'to rebase it interactively.',
+          warning: true,
+        );
+        return;
+      }
+    } catch (e) {
+      tab.app.notifyError(e);
+      return;
+    }
+    if (!context.mounted) return;
     final String? baseRef = commit.parents.isEmpty
         ? null
         : commit.parents.first;
@@ -528,7 +547,8 @@ class RepoActions {
   }
 
   Future<void> reset(Commit c, [ResetMode? mode]) async {
-    final branch = tab.currentBranch ?? 'HEAD';
+    final head = tab.head;
+    final branch = head.branch ?? 'HEAD';
     final m =
         mode ??
         await chooseOption<ResetMode>(
@@ -554,7 +574,7 @@ class RepoActions {
       allowKeep: m != ResetMode.hard,
     );
     if (!go) return;
-    await tab.run('Reset', () => repo.reset(c.sha, m));
+    await tab.run('Reset', () => repo.reset(c.sha, m, expect: head));
   }
 
   Future<void> createTag(String sha) async {

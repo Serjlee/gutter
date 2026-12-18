@@ -19,6 +19,32 @@ import 'rebase_plan.dart';
 
 enum ResetMode { soft, mixed, hard }
 
+/// Where HEAD was when an action was confirmed: its branch (null when
+/// detached) and commit.
+typedef HeadState = ({String? branch, String? sha});
+
+/// HEAD moved between an action's confirmation and its run (another branch
+/// checked out, outside Gutter say): the action was refused, so it doesn't
+/// land on a branch nobody confirmed.
+class HeadMovedException implements Exception {
+  HeadMovedException(this.expected, this.actual);
+  final HeadState expected;
+  final HeadState actual;
+
+  static String _name(HeadState h) =>
+      h.branch ??
+      (h.sha == null
+          ? 'no commit'
+          : 'a detached HEAD (${h.sha!.substring(0, 7)})');
+
+  @override
+  String toString() => expected.branch == actual.branch
+      ? '${_name(expected)} changed meanwhile (it is now at '
+            '${actual.sha?.substring(0, 7)}): nothing was done. Try again.'
+      : 'HEAD is on ${_name(actual)} now, not ${_name(expected)}: nothing '
+            'was done. Try again from there.';
+}
+
 enum PullMode { ffOnly, merge, rebase }
 
 enum MergeMode { auto, noFastForward, fastForwardOnly, squash }
@@ -847,8 +873,14 @@ class Repository {
 
   // ------------------------------------------------------ history editing
 
-  Future<void> merge(String ref, {MergeMode mode = MergeMode.auto}) => _mutate(
-    () => _run([
+  /// Merges [ref] into HEAD; given [expect], only if HEAD is still there.
+  Future<void> merge(
+    String ref, {
+    MergeMode mode = MergeMode.auto,
+    HeadState? expect,
+  }) => _mutate(() async {
+    await _expectHead(expect);
+    await _run([
       'merge',
       '--no-edit',
       switch (mode) {
@@ -858,40 +890,70 @@ class Repository {
         MergeMode.squash => '--squash',
       },
       ref,
-    ]),
-  );
+    ]);
+  });
 
-  Future<void> rebase(String onto) => _mutate(() => _run(['rebase', onto]));
+  /// Rebases HEAD onto [onto]; given [expect], only if HEAD is still there.
+  Future<void> rebase(String onto, {HeadState? expect}) => _mutate(() async {
+    await _expectHead(expect);
+    await _run(['rebase', onto]);
+  });
 
-  /// Runs an interactive rebase of `base..HEAD` using [plan].
-  Future<void> rebaseInteractive(String? base, RebasePlan plan) =>
-      _mutate(() async {
-        final dir = Directory(p.join(await gitDir(), 'gutter-rebase'));
-        if (dir.existsSync()) dir.deleteSync(recursive: true);
-        dir.createSync(recursive: true);
-        var n = 0;
-        final todo = plan.buildTodo((message) {
-          final f = File(p.join(dir.path, 'msg-${n++}.txt'));
-          f.writeAsStringSync(message.endsWith('\n') ? message : '$message\n');
-          return f.path;
-        });
-        final todoFile = File(p.join(dir.path, 'todo.txt'))
-          ..writeAsStringSync(todo);
-        await _run(
-          [
-            '-c',
-            'rebase.missingCommitsCheck=ignore',
-            '-c',
-            'rebase.abbreviateCommands=false',
-            '-c',
-            'rebase.autoSquash=false',
-            'rebase',
-            '-i',
-            base ?? '--root',
-          ],
-          env: {'GIT_SEQUENCE_EDITOR': 'cp ${shellQuote(todoFile.path)}'},
-        );
-      });
+  /// Where HEAD is: its branch (null when detached) and commit.
+  Future<HeadState> head() async {
+    final branch = await _run([
+      'symbolic-ref',
+      '-q',
+      '--short',
+      'HEAD',
+    ], allowFailure: true);
+    return (
+      branch: branch.ok ? branch.stdout.trim() : null,
+      sha: await headSha(),
+    );
+  }
+
+  /// Throws [HeadMovedException] unless HEAD is still at [expect].
+  Future<void> _expectHead(HeadState? expect) async {
+    if (expect == null) return;
+    final now = await head();
+    if (now != expect) throw HeadMovedException(expect, now);
+  }
+
+  /// Runs an interactive rebase of `base..HEAD` using [plan]; given
+  /// [expect], only if HEAD is still there.
+  Future<void> rebaseInteractive(
+    String? base,
+    RebasePlan plan, {
+    HeadState? expect,
+  }) => _mutate(() async {
+    await _expectHead(expect);
+    final dir = Directory(p.join(await gitDir(), 'gutter-rebase'));
+    if (dir.existsSync()) dir.deleteSync(recursive: true);
+    dir.createSync(recursive: true);
+    var n = 0;
+    final todo = plan.buildTodo((message) {
+      final f = File(p.join(dir.path, 'msg-${n++}.txt'));
+      f.writeAsStringSync(message.endsWith('\n') ? message : '$message\n');
+      return f.path;
+    });
+    final todoFile = File(p.join(dir.path, 'todo.txt'))
+      ..writeAsStringSync(todo);
+    await _run(
+      [
+        '-c',
+        'rebase.missingCommitsCheck=ignore',
+        '-c',
+        'rebase.abbreviateCommands=false',
+        '-c',
+        'rebase.autoSquash=false',
+        'rebase',
+        '-i',
+        base ?? '--root',
+      ],
+      env: {'GIT_SEQUENCE_EDITOR': 'cp ${shellQuote(todoFile.path)}'},
+    );
+  });
 
   /// Whether [sha] is in HEAD's history, so [reword] can change it.
   Future<bool> inHeadHistory(String sha) => _isAncestor(sha, 'HEAD');
@@ -1024,8 +1086,12 @@ class Repository {
     ]),
   );
 
-  Future<void> reset(String sha, ResetMode mode) =>
-      _mutate(() => _run(['reset', '--${mode.name}', sha]));
+  /// Resets HEAD to [sha]; given [expect], only if HEAD is still there.
+  Future<void> reset(String sha, ResetMode mode, {HeadState? expect}) =>
+      _mutate(() async {
+        await _expectHead(expect);
+        await _run(['reset', '--${mode.name}', sha]);
+      });
 
   Future<void> continueOperation(RepoOperation op) =>
       _mutate(() => _run([op.command, '--continue']));

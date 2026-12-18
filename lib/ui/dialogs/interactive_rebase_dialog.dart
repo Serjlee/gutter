@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 
 import '../../app/theme.dart';
 import '../../git/rebase_plan.dart';
+import '../../git/repository.dart' show HeadState;
 import '../repo/repo_tab_controller.dart';
 import '../widgets/common.dart';
 import 'work_in_progress.dart';
@@ -27,11 +28,21 @@ Future<void> showInteractiveRebase(
   }
   List<RebaseStep> steps;
   bool hasMerges;
-  String? head;
+  HeadState head;
   try {
+    head = await tab.repo.head();
+    // Only HEAD's own history: from a base off it, the plan would move
+    // HEAD's branch onto that base instead.
+    if (base != null && !await tab.repo.inHeadHistory(base)) {
+      tab.app.notify(
+        'That isn\'t in the history of ${head.branch ?? 'HEAD'}: check out '
+        'a branch that has it to rebase it interactively.',
+        warning: true,
+      );
+      return;
+    }
     steps = await tab.repo.rebaseCandidates(base);
     hasMerges = await tab.repo.rangeHasMerges(base);
-    head = await tab.repo.headSha();
   } catch (e) {
     tab.app.notifyError(e);
     return;
@@ -46,8 +57,9 @@ Future<void> showInteractiveRebase(
     RebaseSession(
       base: base,
       baseLabel: baseLabel,
-      branch: tab.currentBranch ?? 'HEAD',
-      head: head,
+      branch: head.branch ?? 'HEAD',
+      head: head.sha,
+      headBranch: head.branch,
       steps: steps,
       hasMerges: hasMerges,
       initialSelection: initialSelection,
@@ -66,10 +78,14 @@ Future<void> startInteractiveRebase(
   if (session == null) return;
   session.starting = true;
   try {
-    if (await tab.repo.headSha() != session.head) {
+    final now = await tab.repo.head();
+    if (now.sha != session.head || now.branch != session.headBranch) {
       tab.app.notify(
-        '${session.branch} changed since the editor opened: '
-        'open it again to rebase what it has now.',
+        now.branch != session.headBranch
+            ? 'HEAD is on ${now.branch ?? 'a detached commit'} now, not '
+                  '${session.branch}: open the editor again from there.'
+            : '${session.branch} changed since the editor opened: '
+                  'open it again to rebase what it has now.',
         error: true,
       );
       tab.closeRebase();
@@ -86,7 +102,13 @@ Future<void> startInteractiveRebase(
   tab.closeRebase();
   await tab.run(
     'Interactive rebase',
-    () => tab.repo.rebaseInteractive(session.base, plan),
+    () => tab.repo.rebaseInteractive(
+      session.base,
+      plan,
+      // (Checked again, under git's lock: the changes may have taken a
+      // while to deal with.)
+      expect: (branch: session.headBranch, sha: session.head),
+    ),
   );
 }
 

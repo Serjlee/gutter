@@ -170,6 +170,7 @@ class RebaseSession extends ChangeNotifier {
     required this.baseLabel,
     required this.branch,
     required this.head,
+    this.headBranch,
     required this.steps,
     required this.hasMerges,
     this.initialSelection = const {},
@@ -182,6 +183,9 @@ class RebaseSession extends ChangeNotifier {
 
   /// HEAD when the editor opened: the plan is for the commits up to it.
   final String? head;
+
+  /// The branch checked out then (null: detached): the plan is for it.
+  final String? headBranch;
 
   /// Oldest first.
   final List<RebaseStep> steps;
@@ -460,6 +464,9 @@ class RepoTabController extends ChangeNotifier {
   String get name => repoTitle(repo.path, main: repo.mainWorktreePath);
 
   String? get currentBranch => status.branch.head;
+
+  /// Where HEAD is, as last seen: what a confirmation names.
+  HeadState get head => (branch: currentBranch, sha: headSha);
   bool get isDirty => !status.isClean;
 
   GitRef? get headRef {
